@@ -35,11 +35,15 @@ namespace cAlgo.Robots
         [Parameter("Style", Group = "Grid", DefaultValue = GridStyle.WithTheMove)]
         public GridStyle Style { get; set; }
 
-        [Parameter("Orders on each side", Group = "Grid", DefaultValue = 10, MinValue = 1, MaxValue = 30)]
+        [Parameter("Orders on each side", Group = "Grid", DefaultValue = 5, MinValue = 1, MaxValue = 30)]
         public int LevelsPerSide { get; set; }
 
-        [Parameter("Lots per order", Group = "Grid", DefaultValue = 0.01, MinValue = 0.01, Step = 0.01)]
-        public double Lots { get; set; }
+        // Lot size grows with the balance: 100 -> 0.01, 200 -> 0.02 ... up to the maximum.
+        [Parameter("Balance for each 0.01 lot", Group = "Lot size", DefaultValue = 100, MinValue = 10)]
+        public double BalancePerStep { get; set; }
+
+        [Parameter("Max lots per order", Group = "Lot size", DefaultValue = 0.10, MinValue = 0.01, MaxValue = 5.0, Step = 0.01)]
+        public double MaxLots { get; set; }
 
         [Parameter("Distance between orders (x ATR)", Group = "Grid", DefaultValue = 0.5, MinValue = 0.1, MaxValue = 5.0, Step = 0.1)]
         public double StepAtr { get; set; }
@@ -47,10 +51,11 @@ namespace cAlgo.Robots
         [Parameter("Rebuild unused grid after (minutes)", Group = "Grid", DefaultValue = 30, MinValue = 5)]
         public int RebuildMinutes { get; set; }
 
-        [Parameter("Profit target %", Group = "Exit", DefaultValue = 10.0, MinValue = 0.5, MaxValue = 100.0, Step = 0.5)]
+        [Parameter("Profit target %", Group = "Exit", DefaultValue = 1.0, MinValue = 0.1, MaxValue = 100.0, Step = 0.1)]
         public double TargetPercent { get; set; }
 
-        [Parameter("Keep % of best profit", Group = "Exit", DefaultValue = 70.0, MinValue = 10.0, MaxValue = 100.0, Step = 5.0)]
+        // 100 closes the basket the moment the target is reached.
+        [Parameter("Keep % of best profit", Group = "Exit", DefaultValue = 100.0, MinValue = 10.0, MaxValue = 100.0, Step = 5.0)]
         public double KeepPercent { get; set; }
 
         [Parameter("Max basket time (hours)", Group = "Exit", DefaultValue = 12, MinValue = 1)]
@@ -184,8 +189,7 @@ namespace cAlgo.Robots
             if (double.IsNaN(atr) || atr <= 0)
                 return;
 
-            var volume = Symbol.NormalizeVolumeInUnits(
-                Math.Max(Symbol.QuantityToVolumeInUnits(Lots), Symbol.VolumeInUnitsMin), RoundingMode.Down);
+            var volume = OrderVolume();
 
             // Orders closer than four spreads would lose to cost alone.
             var step = Math.Max(StepAtr * atr, 4 * Symbol.Spread);
@@ -237,8 +241,8 @@ namespace cAlgo.Robots
 
             _bestProfit = 0;
             _gridTime = Server.Time;
-            Print("Grid placed: {0} orders, {1} apart, stop {2} pips. Asked for {3} per side, margin allows {4}.",
-                placed, Math.Round(step, Symbol.Digits), stopPips, LevelsPerSide, affordable);
+            Print("Grid placed: {0} orders of {1} lots, {2} apart, stop {3} pips. Asked for {4} per side, margin allows {5}.",
+                placed, Symbol.VolumeInUnitsToQuantity(volume), Math.Round(step, Symbol.Digits), stopPips, LevelsPerSide, affordable);
         }
 
         private void BeginClose(string reason)
@@ -285,8 +289,15 @@ namespace cAlgo.Robots
 
         private double MarginPerOrder()
         {
-            var volume = Math.Max(Symbol.QuantityToVolumeInUnits(Lots), Symbol.VolumeInUnitsMin);
-            return Symbol.GetEstimatedMargin(TradeType.Buy, volume);
+            return Symbol.GetEstimatedMargin(TradeType.Buy, OrderVolume());
+        }
+
+        private double OrderVolume()
+        {
+            var steps = Math.Max(1, Math.Floor(Account.Balance / BalancePerStep));
+            var lots = Math.Min(steps * 0.01, MaxLots);
+            var volume = Math.Max(Symbol.QuantityToVolumeInUnits(lots), Symbol.VolumeInUnitsMin);
+            return Symbol.NormalizeVolumeInUnits(volume, RoundingMode.ToNearest);
         }
 
         private bool WeekendNear()
