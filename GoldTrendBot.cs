@@ -8,7 +8,9 @@ namespace cAlgo.Robots
 {
     // Gold trend bot: EMA 50/200 trend filter, breakout entry, ATR trailing stop,
     // adds to WINNING positions only. Always works on 1-hour candles.
-    // Total planned risk of the whole group never exceeds "Risk % per trade".
+    // Normal accounts: planned risk of the whole group never exceeds "Risk % per trade".
+    // Small accounts: the broker's smallest trade is used even though it risks far more,
+    // up to "Small account max risk %". This can empty the account in a few losses.
     [Robot(TimeZone = TimeZones.UTC, AccessRights = AccessRights.None)]
     public class GoldTrendBot : Robot
     {
@@ -20,6 +22,12 @@ namespace cAlgo.Robots
 
         [Parameter("Max daily loss %", Group = "Safety", DefaultValue = 3.0, MinValue = 0.5, MaxValue = 10.0, Step = 0.5)]
         public double MaxDailyLossPercent { get; set; }
+
+        [Parameter("Small account mode", Group = "Small account", DefaultValue = true)]
+        public bool SmallAccountMode { get; set; }
+
+        [Parameter("Small account max risk %", Group = "Small account", DefaultValue = 30.0, MinValue = 5.0, MaxValue = 50.0, Step = 5.0)]
+        public double SmallMaxRiskPercent { get; set; }
 
         [Parameter("Max spread (% of ATR)", Group = "Safety", DefaultValue = 15.0, MinValue = 1.0, MaxValue = 100.0)]
         public double MaxSpreadPercentOfAtr { get; set; }
@@ -124,7 +132,7 @@ namespace cAlgo.Robots
 
             var todayResult = _closedToday + mine.Sum(p => p.NetProfit) - _floatAtDayStart;
 
-            if (!_halted && todayResult <= -_dayBalance * MaxDailyLossPercent / 100.0)
+            if (!_halted && todayResult <= -DailyLossLimit())
             {
                 _halted = true;
                 Print("Daily loss limit reached ({0:F2}). No trading until tomorrow (UTC).", todayResult);
@@ -184,7 +192,28 @@ namespace cAlgo.Robots
             if (!signal || !SpreadOk(atr))
                 return;
 
-            Open(trend, StopAtr * atr, RiskMoney(), "entry");
+            var distance = StopAtr * atr;
+            var smallestLoss = LossOfSmallestTrade(distance);
+
+            if (!SmallAccountMode || smallestLoss <= RiskMoney())
+            {
+                Open(trend, distance, RiskMoney(), "entry", false);
+                return;
+            }
+
+            // Small account: smallest trade, with the stop pulled closer if needed
+            // so that one loss stays within the small-account limit.
+            var allowed = SmallRiskMoney();
+            if (smallestLoss > allowed)
+                distance *= allowed / smallestLoss;
+
+            if (distance < 4 * Symbol.Spread)
+            {
+                Print("Skipped entry: the balance is too small for a usable stop.");
+                return;
+            }
+
+            Open(trend, distance, allowed, "entry (small account)", true);
         }
 
         private void TryAdd(double atr)
@@ -214,18 +243,24 @@ namespace cAlgo.Robots
                 / Symbol.PipSize * Symbol.PipValue * p.VolumeInUnits);
 
             var available = Math.Min(RiskMoney(), RiskMoney() - openRisk);
-            if (available > 0)
-                Open(side, distance, available, "add " + mine.Length);
+            var smallestLoss = LossOfSmallestTrade(distance);
+
+            if (available >= smallestLoss)
+                Open(side, distance, available, "add " + mine.Length, false);
+            else if (SmallAccountMode && openRisk + smallestLoss <= SmallRiskMoney())
+                Open(side, distance, smallestLoss, "add " + mine.Length + " (small account)", true);
         }
 
-        private void Open(TradeType side, double stopDistance, double riskMoney, string reason)
+        private void Open(TradeType side, double stopDistance, double riskMoney, string reason, bool smallestTrade)
         {
             var stopPips = Math.Round(stopDistance / Symbol.PipSize, 1);
             var rawVolume = riskMoney / (stopPips * Symbol.PipValue);
             var volume = Symbol.NormalizeVolumeInUnits(Math.Min(rawVolume, Symbol.VolumeInUnitsMax), RoundingMode.Down);
 
-            // Never round up to the broker's minimum: that would exceed the chosen risk.
-            if (rawVolume < Symbol.VolumeInUnitsMin || volume < Symbol.VolumeInUnitsMin)
+            // Only small-account mode may use the broker's minimum when the risk rule says less.
+            if (smallestTrade)
+                volume = Symbol.VolumeInUnitsMin;
+            else if (rawVolume < Symbol.VolumeInUnitsMin || volume < Symbol.VolumeInUnitsMin)
             {
                 Print("Skipped {0}: smallest trade would risk {1:F2}, allowed is {2:F2}.",
                     reason, Symbol.VolumeInUnitsMin * stopPips * Symbol.PipValue, riskMoney);
@@ -300,6 +335,29 @@ namespace cAlgo.Robots
         private double RiskMoney()
         {
             return Math.Min(Account.Balance, Account.Equity) * RiskPercent / 100.0;
+        }
+
+        private double SmallRiskMoney()
+        {
+            return Math.Min(Account.Balance, Account.Equity) * SmallMaxRiskPercent / 100.0;
+        }
+
+        private double LossOfSmallestTrade(double stopDistance)
+        {
+            return Symbol.VolumeInUnitsMin * stopDistance / Symbol.PipSize * Symbol.PipValue;
+        }
+
+        // Normally "Max daily loss %". On a small account that would stop the bot after
+        // the first dip, so the limit becomes two full losing trades if that is larger.
+        private double DailyLossLimit()
+        {
+            var limit = _dayBalance * MaxDailyLossPercent / 100.0;
+            var atr = _atr.Result.Last(1);
+            if (!SmallAccountMode || double.IsNaN(atr) || atr <= 0)
+                return limit;
+
+            var oneLoss = Math.Min(LossOfSmallestTrade(StopAtr * atr), _dayBalance * SmallMaxRiskPercent / 100.0);
+            return Math.Max(limit, 2 * oneLoss);
         }
 
         private bool SpreadOk(double atr)
