@@ -23,8 +23,8 @@ namespace cAlgo.Robots
         [Parameter("Allow LIVE account", Group = "Safety", DefaultValue = false)]
         public bool AllowLive { get; set; }
 
-        [Parameter("Close basket at loss %", Group = "Safety", DefaultValue = 8.0, MinValue = 2.0, MaxValue = 60.0, Step = 1.0)]
-        public double BasketLossPercent { get; set; }
+        [Parameter("Close all at loss %", Group = "Safety", DefaultValue = 8.0, MinValue = 2.0, MaxValue = 60.0, Step = 1.0)]
+        public double LossLimitPercent { get; set; }
 
         [Parameter("Stop for the day at loss %", Group = "Safety", DefaultValue = 50.0, MinValue = 3.0, MaxValue = 90.0, Step = 1.0)]
         public double DailyLossPercent { get; set; }
@@ -51,8 +51,8 @@ namespace cAlgo.Robots
         [Parameter("Rebuild unused grid after (minutes)", Group = "Grid", DefaultValue = 30, MinValue = 5)]
         public int RebuildMinutes { get; set; }
 
-        [Parameter("Profit target %", Group = "Exit", DefaultValue = 6.5, MinValue = 0.1, MaxValue = 100.0, Step = 0.1)]
-        public double TargetPercent { get; set; }
+        [Parameter("Close all at profit %", Group = "Exit", DefaultValue = 6.5, MinValue = 0.1, MaxValue = 100.0, Step = 0.1)]
+        public double WinTargetPercent { get; set; }
 
         // 100 closes the basket the moment the target is reached.
         [Parameter("Keep % of best profit", Group = "Exit", DefaultValue = 100.0, MinValue = 10.0, MaxValue = 100.0, Step = 5.0)]
@@ -63,6 +63,7 @@ namespace cAlgo.Robots
 
         private const string BotLabel = "GoldGridBot";
         private const int AtrPeriod = 14;
+        private const string Version = "v9";
 
         private AverageTrueRange _atr;
         private bool _ready;
@@ -106,6 +107,11 @@ namespace cAlgo.Robots
 
             Positions.Closed += OnPositionClosed;
             _ready = true;
+            Timer.Start(1);
+
+            Print("GoldGridBot {0}: closes all at +{1}% or -{2}% of the balance.", Version, WinTargetPercent, LossLimitPercent);
+            if (MyPositions().Length > 0)
+                Print("Taking over {0} positions that are already open.", MyPositions().Length);
 
             Print("Started on {0} {1}. Balance {2:F2}. Smallest trade: {3} units. Spread {4}. Margin per order {5:F2}.",
                 SymbolName, Bars.TimeFrame, Account.Balance, Symbol.VolumeInUnitsMin,
@@ -113,6 +119,23 @@ namespace cAlgo.Robots
         }
 
         protected override void OnTick()
+        {
+            Check();
+        }
+
+        // Also checked every second, so an exit never waits for the next price change.
+        protected override void OnTimer()
+        {
+            Check();
+        }
+
+        protected override void OnStop()
+        {
+            if (_ready && (MyPositions().Length > 0 || MyOrders().Length > 0))
+                Print("WARNING: bot stopped. Open positions and orders are no longer managed.");
+        }
+
+        private void Check()
         {
             if (!_ready)
                 return;
@@ -165,8 +188,8 @@ namespace cAlgo.Robots
         {
             _bestProfit = Math.Max(_bestProfit, profit);
 
-            var target = Account.Balance * TargetPercent / 100.0;
-            var maxLoss = Account.Balance * BasketLossPercent / 100.0;
+            var target = Account.Balance * WinTargetPercent / 100.0;
+            var maxLoss = Account.Balance * LossLimitPercent / 100.0;
             var buys = positions.Where(p => p.TradeType == TradeType.Buy).Sum(p => p.VolumeInUnits);
             var sells = positions.Where(p => p.TradeType == TradeType.Sell).Sum(p => p.VolumeInUnits);
 
@@ -205,7 +228,7 @@ namespace cAlgo.Robots
             }
 
             // Broker-side stop on every order, in case the bot loses connection.
-            var maxLoss = Account.Balance * BasketLossPercent / 100.0;
+            var maxLoss = Account.Balance * LossLimitPercent / 100.0;
             var stopPips = Math.Round(Math.Max(maxLoss / (volume * Symbol.PipValue), 1.5 * step / Symbol.PipSize), 1);
 
             var ask = Symbol.Ask;
