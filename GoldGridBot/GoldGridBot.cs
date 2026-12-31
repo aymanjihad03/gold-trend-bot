@@ -23,7 +23,7 @@ namespace cAlgo.Robots
         [Parameter("Allow LIVE account", Group = "Safety", DefaultValue = false)]
         public bool AllowLive { get; set; }
 
-        [Parameter("Close basket at loss %", Group = "Safety", DefaultValue = 25.0, MinValue = 2.0, MaxValue = 60.0, Step = 1.0)]
+        [Parameter("Close basket at loss %", Group = "Safety", DefaultValue = 8.0, MinValue = 2.0, MaxValue = 60.0, Step = 1.0)]
         public double BasketLossPercent { get; set; }
 
         [Parameter("Stop for the day at loss %", Group = "Safety", DefaultValue = 50.0, MinValue = 3.0, MaxValue = 90.0, Step = 1.0)]
