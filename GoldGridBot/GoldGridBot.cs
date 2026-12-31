@@ -51,7 +51,7 @@ namespace cAlgo.Robots
         [Parameter("Rebuild unused grid after (minutes)", Group = "Grid", DefaultValue = 30, MinValue = 5)]
         public int RebuildMinutes { get; set; }
 
-        [Parameter("Profit target %", Group = "Exit", DefaultValue = 10.0, MinValue = 0.1, MaxValue = 100.0, Step = 0.1)]
+        [Parameter("Profit target %", Group = "Exit", DefaultValue = 6.5, MinValue = 0.1, MaxValue = 100.0, Step = 0.1)]
         public double TargetPercent { get; set; }
 
         // 100 closes the basket the moment the target is reached.
