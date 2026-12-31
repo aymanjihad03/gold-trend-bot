@@ -24,11 +24,13 @@ jobs:
       - name: Build
         run: |
           dotnet new globaljson --sdk-version 6.0.428
-          dotnet build GoldTrendBot.csproj -c Release
-          cp "$(find bin -name '*.algo' | head -n 1)" ./GoldTrendBot.algo
-          ls -l GoldTrendBot.algo
+          for bot in GoldTrendBot GoldGridBot; do
+            dotnet build $bot/$bot.csproj -c Release
+            cp "$(find $bot/bin -name '*.algo' | head -n 1)" ./$bot.algo
+          done
+          ls -l *.algo
 
       - name: Publish the .algo file
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ github.run_number }}" GoldTrendBot.algo --title "Gold Bot v${{ github.run_number }}" --notes "Open GoldTrendBot.algo with cTrader. Test on a demo account first."
+        run: gh release create "v${{ github.run_number }}" GoldGridBot.algo GoldTrendBot.algo --title "Gold Bots v${{ github.run_number }}" --notes "Open an .algo file with cTrader. High risk. Test on a demo account first."
