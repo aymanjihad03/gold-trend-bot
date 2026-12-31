@@ -7,7 +7,7 @@ using cAlgo.API.Internals;
 namespace cAlgo.Robots
 {
     // Gold trend bot: EMA 50/200 trend filter, breakout entry, ATR trailing stop,
-    // adds to WINNING positions only. Always works on 1-hour candles.
+    // adds to WINNING positions only. Works on the timeframe chosen for the instance (h1 suggested).
     // Normal accounts: planned risk of the whole group never exceeds "Risk % per trade".
     // Small accounts: the broker's smallest trade is used even though it risks far more,
     // up to "Small account max risk %". This can empty the account in a few losses.
@@ -92,7 +92,7 @@ namespace cAlgo.Robots
                 return;
             }
 
-            _bars = MarketData.GetBars(TimeFrame.Hour);
+            _bars = Bars;
             while (_bars.Count < SlowPeriod * 3 && _bars.LoadMoreHistory() > 0) { }
 
             _fast = Indicators.ExponentialMovingAverage(_bars.ClosePrices, FastPeriod);
@@ -107,11 +107,11 @@ namespace cAlgo.Robots
             _dayBalance = Account.Balance - _closedToday;
 
             Positions.Closed += OnPositionClosed;
-            _bars.BarOpened += OnHourlyBar;
+            _bars.BarOpened += OnNewCandle;
             _ready = true;
 
-            Print("Started on {0}. Balance {1:F2}. Smallest trade: {2} units.",
-                SymbolName, Account.Balance, Symbol.VolumeInUnitsMin);
+            Print("Started on {0} {1}. Balance {2:F2}. Smallest trade: {3} units. Spread {4}.",
+                SymbolName, _bars.TimeFrame, Account.Balance, Symbol.VolumeInUnitsMin, Math.Round(Symbol.Spread, Symbol.Digits));
         }
 
         protected override void OnTick()
@@ -145,8 +145,8 @@ namespace cAlgo.Robots
             }
         }
 
-        // Runs once per hour, right after a 1-hour candle closes.
-        private void OnHourlyBar(BarOpenedEventArgs args)
+        // Runs once per candle, right after it closes.
+        private void OnNewCandle(BarOpenedEventArgs args)
         {
             if (!_ready || _halted || _bars.Count < SlowPeriod + BreakoutBars + 5)
                 return;
